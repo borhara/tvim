@@ -343,6 +343,33 @@ fn log_and_branches() {
 }
 
 #[test]
+fn graph_tab() {
+    let Some(dir) = repo("graph", "a\n") else { return };
+    git(&dir, &["checkout", "-b", "side"]).unwrap();
+    std::fs::write(dir.join("b.txt"), "branch\n").unwrap();
+    git(&dir, &["add", "b.txt"]).unwrap();
+    git(&dir, &["commit", "-q", "-m", "side commit"]).unwrap();
+    git(&dir, &["checkout", "trunk"]).unwrap();
+    std::fs::write(dir.join("a.txt"), "main commit\n").unwrap();
+    git(&dir, &["commit", "-q", "-am", "main commit"]).unwrap();
+    git(&dir, &["merge", "--no-ff", "-m", "merge side", "side"]).unwrap();
+
+    let mut e = open(&dir.join("a.txt"));
+    menu(&mut e, "<Space>Gt");
+    let m = e.git_menu().unwrap();
+    assert_eq!(m.tab(), Tab::Graph);
+    assert_eq!(m.entries().len(), 4); // exactly 4 commits, 0 blank spacer lines!
+    let screen = shown(e, 110, 30);
+    assert!(screen.contains("●─╮"), "{screen}");
+    assert!(screen.contains("●─╯"), "{screen}");
+    assert!(screen.contains("merge side"), "{screen}");
+    assert!(screen.contains("✦"), "{screen}");
+    assert!(screen.contains("⎇"), "{screen}");
+    assert!(screen.contains("trunk"), "{screen}");
+    assert!(screen.contains("side"), "{screen}");
+}
+
+#[test]
 fn outside_a_repo_there_is_only_a_message() {
     let dir = temp("menu-outside");
     let _ = std::fs::remove_dir_all(&dir);
@@ -432,4 +459,271 @@ fn the_discard_question_and_commit_message_are_drawn() {
     let screen = shown(e, 110, 30);
     assert!(screen.contains("message › fix it"), "{screen}");
     assert!(screen.contains("a.txt  staged"), "{screen}");
+}
+
+#[test]
+fn opening_git_menu_from_directory_explorer() {
+    let Some(dir) = repo("gitmenu-explorer", "initial\n") else {
+        return;
+    };
+    let mut e = Editor::new();
+    e.explore(&dir);
+    e.keys(&parse("<Esc><Space>G"));
+    e.wait_for_git_menu();
+    assert!(e.git_menu().is_some());
+    let m = e.git_menu().unwrap();
+    assert_eq!(m.repo_name(), dir.file_name().unwrap().to_str().unwrap());
+}
+
+#[test]
+fn a_command_run_over_the_graph_shows_its_output() {
+    let Some(dir) = repo("graph-output", "a\n") else { return };
+
+    let mut e = open(&dir.join("a.txt"));
+    menu(&mut e, "<Space>Gt");
+    menu(&mut e, ":config user.name<CR>");
+    assert_eq!(e.git_menu().unwrap().tab(), Tab::Graph);
+    let screen = shown(e, 110, 30);
+    for want in ["$ git config user.name", "✓ exit 0", "close output", "●"] {
+        assert!(screen.contains(want), "{want}\n{screen}");
+    }
+    assert!(
+        !screen.contains("first"),
+        "the output takes the commits' place\n{screen}"
+    );
+}
+
+#[test]
+fn enter_over_command_output_leaves_the_graph_as_it_was() {
+    let Some(dir) = repo("graph-output-enter", "a\n") else {
+        return;
+    };
+
+    let mut e = open(&dir.join("a.txt"));
+    menu(&mut e, "<Space>Gt");
+    menu(&mut e, ":config user.name<CR>");
+    menu(&mut e, "<CR><Esc>");
+    assert!(!e.git_menu().unwrap().graph_diff());
+}
+
+// `n` empty commits on top of what's there, in one go
+fn commits(dir: &Path, n: usize) {
+    let mut stream = String::new();
+    for i in 0..n {
+        let message = format!("c{i}");
+        stream.push_str(&format!(
+            "commit refs/heads/trunk\ncommitter t <t@t> {} +0000\ndata {}\n{message}\n",
+            2_000_000_000u64 + i as u64,
+            message.len(),
+        ));
+        if i == 0 {
+            stream.push_str("from refs/heads/trunk^0\n");
+        }
+    }
+    let mut child = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["fast-import", "--quiet"])
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::io::Write::write_all(&mut child.stdin.take().unwrap(), stream.as_bytes()).unwrap();
+    assert!(child.wait().unwrap().success());
+}
+
+#[test]
+fn the_graph_reads_more_commits_on_reaching_its_end() {
+    let Some(dir) = repo("graph-more", "a\n") else { return };
+    commits(&dir, 250);
+
+    let mut e = open(&dir.join("a.txt"));
+    menu(&mut e, "<Space>Gt");
+    assert_eq!(e.git_menu().unwrap().entries().len(), 200);
+    menu(&mut e, "G");
+    let m = e.git_menu().unwrap();
+    assert_eq!(m.entries().len(), 251);
+    assert_eq!(m.selected(), 199, "the cursor stays where it was");
+}
+
+#[test]
+fn the_graph_reads_more_commits_once_it_is_no_longer_busy() {
+    let Some(dir) = repo("graph-more-busy", "a\n") else {
+        return;
+    };
+    commits(&dir, 250);
+
+    let mut e = open(&dir.join("a.txt"));
+    menu(&mut e, "<Space>Gt");
+    menu(&mut e, "rG");
+    assert_eq!(e.git_menu().unwrap().entries().len(), 251);
+}
+
+// `n` branches off the first commit, each a lane of its own in the graph
+fn branches(dir: &Path, n: usize) {
+    for i in 0..n {
+        git(dir, &["checkout", "-q", "trunk"]).unwrap();
+        git(dir, &["checkout", "-qb", &format!("b{i}")]).unwrap();
+        git(dir, &["commit", "-q", "--allow-empty", "-m", &format!("tip{i}")]).unwrap();
+    }
+}
+
+#[test]
+fn the_graph_widens_to_fit_its_lanes() {
+    let Some(dir) = repo("graph-wide", "a\n") else { return };
+    branches(&dir, 18);
+
+    let mut e = open(&dir.join("a.txt"));
+    menu(&mut e, "<Space>Gt");
+    let screen = shown(e, 110, 30);
+    let tips: Vec<&str> = screen.lines().filter(|l| l.contains(" tip")).collect();
+    assert_eq!(tips.len(), 18, "{screen}");
+    assert!(tips.iter().all(|l| l.contains('●')), "{screen}");
+}
+
+#[test]
+fn the_graph_scrolls_sideways_to_the_selected_commit() {
+    let Some(dir) = repo("graph-scroll", "a\n") else { return };
+    branches(&dir, 40);
+
+    let mut e = open(&dir.join("a.txt"));
+    // the last tip is in the rightmost lane, just above the commit they all start from
+    menu(&mut e, "<Space>Gt");
+    menu(&mut e, "Gk");
+    assert_eq!(e.git_menu().unwrap().selected(), 39);
+    let screen = shown(e, 80, 30);
+    let row = screen.lines().find(|l| l.contains('▌')).unwrap();
+    assert!(row.contains('●'), "{screen}");
+    assert!(row.contains(" tip"), "the commits keep their room\n{screen}");
+}
+
+#[test]
+fn the_graph_leaves_out_stashes() {
+    let Some(dir) = repo("graph-stash", "a\n") else { return };
+    std::fs::write(dir.join("a.txt"), "wip\n").unwrap();
+    git(&dir, &["stash", "-q"]).unwrap();
+
+    let mut e = open(&dir.join("a.txt"));
+    menu(&mut e, "<Space>Gt");
+    let titles: Vec<&str> = e
+        .git_menu()
+        .unwrap()
+        .entries()
+        .iter()
+        .map(|c| c.title.as_str())
+        .collect();
+    assert_eq!(titles, ["first"]);
+}
+
+#[test]
+fn the_graph_leaves_out_notes() {
+    let Some(dir) = repo("graph-notes", "a\n") else { return };
+    git(&dir, &["notes", "add", "-m", "a note"]).unwrap();
+
+    let mut e = open(&dir.join("a.txt"));
+    menu(&mut e, "<Space>Gt");
+    let titles: Vec<&str> = e
+        .git_menu()
+        .unwrap()
+        .entries()
+        .iter()
+        .map(|c| c.title.as_str())
+        .collect();
+    assert_eq!(titles, ["first"]);
+}
+
+#[test]
+fn the_graph_shows_tags_beside_branches() {
+    let Some(dir) = repo("graph-tags", "a\n") else { return };
+    git(&dir, &["tag", "v1"]).unwrap();
+    git(&dir, &["commit", "-q", "--allow-empty", "-m", "second"]).unwrap();
+    git(&dir, &["tag", "v2"]).unwrap();
+
+    let mut e = open(&dir.join("a.txt"));
+    menu(&mut e, "<Space>Gt");
+    let screen = shown(e, 110, 30);
+    assert!(screen.contains("● trunk ◇v2"), "{screen}");
+    // a commit with only a tag is marked as one
+    assert!(screen.contains("◇ ● ◇v1"), "{screen}");
+}
+
+#[test]
+fn the_graph_names_branches_as_git_does() {
+    let Some(dir) = repo("graph-branch-names", "a\n") else {
+        return;
+    };
+    git(&dir, &["branch", "feat,x"]).unwrap();
+    git(&dir, &["update-ref", "refs/remotes/upstream/trunk", "HEAD"]).unwrap();
+    git(
+        &dir,
+        &[
+            "symbolic-ref",
+            "refs/remotes/upstream/HEAD",
+            "refs/remotes/upstream/trunk",
+        ],
+    )
+    .unwrap();
+
+    let mut e = open(&dir.join("a.txt"));
+    menu(&mut e, "<Space>Gt");
+    let m = e.git_menu().unwrap();
+    let mut names: Vec<&str> = m.entries()[0].branch.split(", ").collect();
+    names.sort();
+    assert_eq!(names, ["feat,x", "trunk", "upstream/trunk"]);
+}
+
+#[test]
+fn the_other_tabs_hint_at_the_graph() {
+    let Some(dir) = repo("graph-hint", "a\n") else { return };
+    for keys in ["<Space>G", "<Space>Gl", "<Space>Gb"] {
+        let mut e = open(&dir.join("a.txt"));
+        menu(&mut e, keys);
+        let screen = shown(e, 160, 30);
+        assert!(screen.contains("t graph"), "{keys}\n{screen}");
+    }
+}
+
+#[test]
+fn enter_on_the_graph_shows_the_commit_diff() {
+    let Some(dir) = repo("graph-diff", "a\n") else { return };
+    std::fs::write(dir.join("a.txt"), "a\nadded\n").unwrap();
+    git(&dir, &["commit", "-q", "-am", "second"]).unwrap();
+
+    let mut e = open(&dir.join("a.txt"));
+    menu(&mut e, "<Space>Gt");
+    menu(&mut e, "<CR>");
+    let screen = shown(e, 110, 30);
+    for want in ["+added", "esc close diff", "●"] {
+        assert!(screen.contains(want), "{want}\n{screen}");
+    }
+
+    // the diff follows the cursor
+    let mut e = open(&dir.join("a.txt"));
+    menu(&mut e, "<Space>Gt");
+    menu(&mut e, "<CR>");
+    menu(&mut e, "j");
+    let m = e.git_menu().unwrap();
+    assert!(m.peek().unwrap().iter().any(|l| l == "+a"), "{:?}", m.peek());
+
+    // esc closes the diff, not the menu
+    menu(&mut e, "<Esc>");
+    assert!(e.git_menu().is_some());
+    let screen = shown(e, 110, 30);
+    assert!(screen.contains("second (t, "), "{screen}");
+    assert!(!screen.contains("+added"), "{screen}");
+}
+
+#[test]
+fn the_explorer_does_not_move_where_files_are_searched() {
+    let dir = temp("menu-search-root");
+    std::fs::create_dir_all(&dir).unwrap();
+    let cwd = tvim::paths::canonical(&std::env::current_dir().unwrap()).unwrap();
+    let mut e = Editor::new();
+    e.explore(&dir);
+
+    e.find_files(None);
+    assert_eq!(e.finder().unwrap().root(), cwd);
+    e.pick_buffer_list();
+    assert_eq!(e.finder().unwrap().root(), cwd);
+    e.grep(None);
+    assert_eq!(e.grep_picker().unwrap().root(), cwd);
 }

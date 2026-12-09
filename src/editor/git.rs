@@ -123,7 +123,7 @@ impl Editor {
         self.reset_for_picker();
         let start = match &self.file.path {
             Some(_) => self.file_dir(),
-            None => cwd(),
+            None => self.working_dir(),
         };
         let history = std::mem::take(&mut self.git_history);
         self.git_menu = Some(GitMenu::open(&start, history, command.map(str::to_string)));

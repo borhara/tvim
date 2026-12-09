@@ -290,6 +290,14 @@ impl Editor {
         Some(said)
     }
 
+    // where the git menu looks for a repo when there's no file: the explorer's folder, if it's open
+    pub(crate) fn working_dir(&self) -> PathBuf {
+        self.explorer
+            .as_ref()
+            .map(|x| x.root().to_path_buf())
+            .unwrap_or_else(cwd)
+    }
+
     pub(crate) fn file_dir(&self) -> PathBuf {
         self.file
             .path
