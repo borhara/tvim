@@ -10,7 +10,7 @@ checksum = "82f2f71c9daed9461ba75b2dcc1516feba466c5c362067d5a42a5fe06ae5e428"
 
 [[package]]
 name = "tvim"
-version = "1.6.0-rc.1"
+version = "1.6.0-rc.2"
 dependencies = [
  "tinsel",
 ]

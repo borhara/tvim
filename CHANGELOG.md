@@ -7,6 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.6.0-rc.2](https://github.com/borhara/tvim/compare/v1.6.0-rc.1...v1.6.0-rc.2) - 2026-12-09
+
+### Added
+
+- show a commit diff from the git graph
+- git graph menu
+
+### Fixed
+
+- leave notes out of the git graph
+- read git graph labels as git writes them, hiding every remote's HEAD
+- enter over git command output leaves the graph as it was
+- load more of the git graph once a busy job is done
+- keep file search in the working directory with the explorer open
+- show tags in the git graph
+- leave stashes out of the git graph
+- keep commit dots visible in wide git graphs
+- load more of the git graph on scroll
+- show git command output over the graph
+- canonicalize and use directories on stdin
+
+### Other
+
+- release.sh can promote a pre-release with no new commits
+- mention the git graph key in hints and readme
+- write tests for opening the git menu in foreign working directory
+- git graph tests
+
 ## [1.6.0-rc.1](https://github.com/borhara/tvim/compare/v1.5.1...v1.6.0-rc.1) - 2026-12-06
 
 ### Added
