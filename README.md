@@ -14,6 +14,12 @@ On macOS or Linux:
 curl -fsSL tvim.shiv.mov | sh
 ```
 
+To install a specific version, pre-releases included, set `TVIM_VERSION`:
+
+```sh
+curl -fsSL tvim.shiv.mov | TVIM_VERSION=v1.6.0-rc.2 sh
+```
+
 Or with Homebrew:
 
 ```sh
