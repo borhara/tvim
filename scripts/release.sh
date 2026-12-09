@@ -11,7 +11,9 @@
 #   scripts/release.sh --dry-run          only build and package the binaries, into target/dist
 #
 # A release after a pre-release takes the pre-release's version without its tag, as 1.6.0 after
-# 1.6.0-rc.1, whatever release-plz would have bumped to.
+# 1.6.0-rc.1, whatever release-plz would have bumped to, and can follow it with nothing new, to
+# release the pre-release as it is. Its changelog section lists everything since the last
+# release, the pre-releases' sections folded into it.
 #
 # Run it on an up-to-date main once CI has passed on Tangled. It needs macOS (for the Apple
 # targets), release-plz, zig and cargo-zigbuild (`brew install release-plz zig
@@ -114,29 +116,39 @@ last="$(git describe --tags --abbrev=0 --match 'v*')"
 # read in full first: grep -q stops at the first match, and pipefail would count git log's
 # broken pipe as finding nothing
 subjects="$(git log --format=%s "$last..HEAD")"
-if ! grep -qE "$release_commits" <<<"$subjects"; then
+current="$(version)"
+if grep -qE "$release_commits" <<<"$subjects"; then
+    release-plz update
+    next="$(version)"
+    if [[ "$next" == "$current" ]]; then
+        echo "release-plz found nothing to release since $last"
+        exit 0
+    fi
+    # release-plz bumps a pre-release to the next one, as 1.6.0-rc.2 after 1.6.0-rc.1;
+    # set-version then renames the changelog section update just wrote
+    if [[ -n "$pre" ]]; then
+        want="$pre"
+    else
+        want="${current%%-*}"
+        [[ "$want" != "$current" ]] || want="$next"
+    fi
+    if [[ "$want" != "$next" ]]; then
+        release-plz set-version "tvim@$want"
+        next="$(version)"
+    fi
+elif [[ -z "$pre" && "$current" == *-* ]]; then
+    # a pre-release released as it is, as 1.6.0 after 1.6.0-rc.1 with nothing since: update
+    # would find nothing, so set-version renames the pre-release's changelog section to the
+    # release's, dated today, and any earlier pre-releases' are folded into it below
+    next="${current%%-*}"
+    release-plz set-version "tvim@$next"
+    awk -v release="## [$next]" -v today="$(date +%F)" '
+        index($0, release) == 1 { sub(/ - [0-9]{4}-[0-9]{2}-[0-9]{2}$/, " - " today) } 1
+    ' CHANGELOG.md >CHANGELOG.md.new
+    mv CHANGELOG.md.new CHANGELOG.md
+else
     echo "nothing to release since $last"
     exit 0
-fi
-
-current="$(version)"
-release-plz update
-next="$(version)"
-if [[ "$next" == "$current" ]]; then
-    echo "release-plz found nothing to release since $last"
-    exit 0
-fi
-# release-plz bumps a pre-release to the next one, as 1.6.0-rc.2 after 1.6.0-rc.1; set-version
-# then renames the changelog section update just wrote
-if [[ -n "$pre" ]]; then
-    want="$pre"
-else
-    want="${current%%-*}"
-    [[ "$want" != "$current" ]] || want="$next"
-fi
-if [[ "$want" != "$next" ]]; then
-    release-plz set-version "tvim@$want"
-    next="$(version)"
 fi
 # release-plz counts a published pre-release as the last release, so a release after one only
 # lists what came since; fold the pre-releases' sections into it, so the changelog has one
